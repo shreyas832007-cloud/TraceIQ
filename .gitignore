@@ -1,0 +1,43 @@
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# APK files
+*.apk
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Avoid uploading local database files
+*.db
+*.sqlite3
+# Backup files
+*_backup*
+*.bak
+*.zip
+
+# Temporary generated files
+__pycache__/
+*.pyc
+
+# APK files
+*.apk
