@@ -1,0 +1,11 @@
+timestamp,package_name,app_pid,memory_used_percent,process_count,high_cpu_processes,network_connection_count,app_pss_kb,app_rss_kb,app_cpu_percent
+2026-12-09 16:35:19,com.darkempire78.opencalculator,10632,50.57,335,1,0,27504,123296,0.0
+2026-12-09 16:35:26,com.darkempire78.opencalculator,10632,51.29,333,2,0,34508,132356,0.0
+2026-12-09 16:35:32,com.darkempire78.opencalculator,10632,49.1,334,2,0,33852,131700,3.3
+2026-12-09 16:35:39,com.darkempire78.opencalculator,10632,49.97,334,4,0,33846,131696,3.0
+2026-12-09 16:35:45,com.darkempire78.opencalculator,10632,50.78,335,2,0,33873,131844,3.4
+2026-12-09 16:35:52,com.darkempire78.opencalculator,10632,50.27,335,8,0,33876,131844,0.0
+2026-12-09 16:35:59,com.darkempire78.opencalculator,10632,49.33,335,2,0,33876,131844,0.0
+2026-12-09 16:36:05,com.darkempire78.opencalculator,10632,49.73,335,4,0,33892,131860,3.4
+2026-12-09 16:36:12,com.darkempire78.opencalculator,10632,50.53,334,5,0,33890,131860,3.4
+2026-12-09 16:36:18,com.darkempire78.opencalculator,10632,51.06,334,2,0,33890,131860,3.4
