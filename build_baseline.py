@@ -1,21 +1,26 @@
-
 import os
 import sys
 import time
 import uuid
 import hashlib
 import subprocess
+import logging
 from pathlib import Path
 from datetime import datetime, timezone
 
 import pandas as pd
 from androguard.core.apk import APK
 
+logging.getLogger("androguard").setLevel(logging.ERROR)
+logging.getLogger("androguard.core").setLevel(logging.ERROR)
+
 BASE_DIR = Path(__file__).resolve().parent
 APK_DIR = BASE_DIR / "baseline_apks"
 BASELINE_FILE = BASE_DIR / "baseline_dataset.csv"
 DYNAMIC_SCRIPT = BASE_DIR / "dynamic_collector.py"
 DYNAMIC_FILE = BASE_DIR / "dynamic_features.csv"
+
+EXPECTED_SAMPLES = 10
 
 FEATURES = [
     "memory_used_percent",
@@ -46,7 +51,8 @@ def run_command(command, timeout=120):
 
     if result.returncode != 0:
         raise RuntimeError(
-            f"Command failed: {subprocess.list2cmdline([str(x) for x in command])}\n"
+            f"Command failed: "
+            f"{subprocess.list2cmdline([str(x) for x in command])}\n"
             f"{result.stderr.strip() or result.stdout.strip()}"
         )
 
@@ -90,6 +96,29 @@ def sha256_file(path):
             digest.update(chunk)
 
     return digest.hexdigest()
+
+
+def get_existing_apk_hashes():
+    """Read hashes already stored in the baseline to prevent repeat collection."""
+    if not BASELINE_FILE.exists():
+        return set()
+
+    old = pd.read_csv(BASELINE_FILE)
+
+    if "apk_sha256" not in old.columns:
+        raise RuntimeError(
+            "The existing baseline does not contain an 'apk_sha256' column. "
+            "Duplicate protection cannot be applied safely. "
+            "The baseline has not been changed."
+        )
+
+    return set(
+        old["apk_sha256"]
+        .dropna()
+        .astype(str)
+        .str.strip()
+        .str.lower()
+    )
 
 
 def launch_and_check(apk_path, package, device):
@@ -142,6 +171,8 @@ def collect_one(apk_path, device):
     if not DYNAMIC_SCRIPT.exists():
         raise FileNotFoundError(f"Missing collector: {DYNAMIC_SCRIPT}")
 
+    # This file is only the collector's temporary output. The baseline CSV
+    # is not deleted or modified here.
     if DYNAMIC_FILE.exists():
         DYNAMIC_FILE.unlink()
 
@@ -171,9 +202,12 @@ def collect_one(apk_path, device):
     if data.empty:
         raise RuntimeError("No dynamic samples were collected")
 
+    if "package_name" not in data.columns:
+        raise RuntimeError("Collector output is missing 'package_name'")
+
     data = data[data["package_name"].astype(str) == package].copy()
 
-    missing_columns = [f for f in FEATURES if f not in data.columns]
+    missing_columns = [feature for feature in FEATURES if feature not in data.columns]
     if missing_columns:
         raise RuntimeError(f"Missing features: {missing_columns}")
 
@@ -208,6 +242,13 @@ def collect_one(apk_path, device):
     if data.empty:
         raise RuntimeError("No rows remain after feature validation")
 
+    # Reject incomplete runs rather than adding fewer than the intended samples.
+    if len(data) != EXPECTED_SAMPLES:
+        raise RuntimeError(
+            f"Expected exactly {EXPECTED_SAMPLES} valid samples for {package}, "
+            f"but collected {len(data)}. This APK run will not be added."
+        )
+
     data["baseline_label"] = "benign_assumed"
     data["label_basis"] = (
         "Candidate selected from repository; not independently malware-verified"
@@ -232,7 +273,38 @@ def save_baseline(new_data):
     if BASELINE_FILE.exists():
         old = pd.read_csv(BASELINE_FILE)
 
-        # Back up the current baseline before modifying it.
+        if "apk_sha256" not in old.columns:
+            raise RuntimeError(
+                "Existing baseline has no 'apk_sha256' column. "
+                "Refusing to append because duplicate protection is unavailable."
+            )
+
+        old_hashes = set(
+            old["apk_sha256"]
+            .dropna()
+            .astype(str)
+            .str.strip()
+            .str.lower()
+        )
+
+        incoming_hashes = (
+            incoming["apk_sha256"]
+            .dropna()
+            .astype(str)
+            .str.strip()
+            .str.lower()
+        )
+
+        duplicate_mask = incoming_hashes.isin(old_hashes)
+        if duplicate_mask.any():
+            duplicate_values = sorted(set(incoming_hashes[duplicate_mask]))
+            raise RuntimeError(
+                "Duplicate APK hash detected immediately before saving. "
+                "No baseline changes were made. Duplicate hashes: "
+                + ", ".join(duplicate_values)
+            )
+
+        # Back up the existing baseline before appending.
         backup = BASE_DIR / (
             "baseline_dataset_preupdate_"
             + datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -241,15 +313,12 @@ def save_baseline(new_data):
         old.to_csv(backup, index=False)
         print(f"Previous baseline backed up to: {backup}")
 
-        # Replace only packages successfully recollected in this run.
-        refreshed = set(incoming["baseline_package"].astype(str))
-
-        if "baseline_package" in old.columns:
-            old = old[
-                ~old["baseline_package"].astype(str).isin(refreshed)
-            ].copy()
-
-        combined = pd.concat([old, incoming], ignore_index=True, sort=False)
+        # Preserve all previous observations and append only new APK runs.
+        combined = pd.concat(
+            [old, incoming],
+            ignore_index=True,
+            sort=False,
+        )
     else:
         combined = incoming
 
@@ -275,16 +344,37 @@ def main():
     if not apk_files:
         raise RuntimeError(f"No APK files found in {APK_DIR}")
 
+    # Read the existing baseline before connecting to the emulator or collecting.
+    existing_hashes = get_existing_apk_hashes()
+
     device = get_device()
     print(f"Device: {device}")
     print(f"APK files found: {len(apk_files)}")
+    print(f"Already-present APK hashes: {len(existing_hashes)}")
 
     collected = []
     failures = []
+    seen_hashes = set()
 
     for apk_path in apk_files:
         try:
+            apk_hash = sha256_file(apk_path).lower()
+
+            if apk_hash in existing_hashes:
+                print(f"\nSKIPPED: {apk_path.name}")
+                print("This exact APK file is already present in the baseline.")
+                continue
+
+            if apk_hash in seen_hashes:
+                print(f"\nSKIPPED: {apk_path.name}")
+                print("Duplicate APK file detected in the collection folder.")
+                continue
+
+            # Avoid attempting the same APK twice during this execution.
+            seen_hashes.add(apk_hash)
+
             collected.append(collect_one(apk_path, device))
+
         except Exception as error:
             failures.append((apk_path.name, str(error)))
             print(f"\nFAILED: {apk_path.name}\n{error}")
@@ -297,12 +387,14 @@ def main():
             print(f"- {name}: {reason}")
 
     if not collected:
-        sys.exit("No APKs were collected successfully.")
+        print("\nNo new APK observations were added.")
 
     if failures:
         print("\nReview failed apps before relying on the baseline.")
+    elif collected:
+        print("\nAll new APKs were collected successfully.")
     else:
-        print("\nAll APKs were collected successfully.")
+        print("\nExisting baseline remains unchanged.")
 
 
 if __name__ == "__main__":

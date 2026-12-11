@@ -10,16 +10,11 @@ INDEX_URL = "https://f-droid.org/repo/index-v1.json"
 
 # Start with a small, varied batch. You can add more package IDs later.
 CANDIDATE_APPS = [
-    "com.termux",
-    "org.wikipedia",
-    "org.videolan.vlc",
-    "org.kde.kdeconnect_tp",
-    "com.aurora.store",
-    "org.mozilla.fennec_fdroid",
-    "com.simplemobiletools.filemanager",
-    "com.nononsenseapps.feeder",
-    "org.tasks",
-    "com.fsck.k9",
+    "net.gsantner.markor",
+    "ws.xsoh.etar",
+    "com.kunzisoft.keepass.libre",
+    "de.danoeh.antennapod",
+    "com.amaze.filemanager",
 ]
 
 def fetch_json(url):
